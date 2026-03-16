@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>heart</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: #000; overflow: hidden; }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: manipulation; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+let W = 640, H = 480;
+let CX = W / 2, CY = H / 2;
+const ENLARGE = 11;
+const COLOR = '#ff7171';
+const FRAMES = 40;
+
+function setCanvasSize() {
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  const cssW = Math.max(1, Math.floor(window.innerWidth));
+  const cssH = Math.max(1, Math.floor(window.innerHeight));
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  canvas.width = Math.floor(cssW * dpr);
+  canvas.height = Math.floor(cssH * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = cssW;
+  H = cssH;
+  CX = W / 2;
+  CY = H / 2;
+
+  build(); // 尺寸变化后重建点集，保持居中
+}
+
+function heartPt(t, r) {
+  r = r || ENLARGE;
+  let x = 16 * Math.pow(Math.sin(t), 3);
+  let y = -(13*Math.cos(t) - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t));
+  x *= r; y *= r; x += CX; y += CY;
+  return [Math.round(x), Math.round(y)];
+}
+
+function scatterInside(x, y, beta) {
+  beta = beta || 0.15;
+  let rx = -beta * Math.log(Math.random());
+  let ry = -beta * Math.log(Math.random());
+  return [x - rx*(x-CX), y - ry*(y-CY)];
+}
+
+function shrinkPt(x, y, ratio) {
+  let d2 = Math.pow(x-CX,2) + Math.pow(y-CY,2);
+  let force = -1 / Math.pow(d2, 0.6);
+  return [x - ratio*force*(x-CX), y - ratio*force*(y-CY)];
+}
+
+function curve(p) {
+  return 2 * (2 * Math.sin(4*p)) / (2*Math.PI);
+}
+
+function calcPos(x, y, ratio) {
+  let d2 = Math.pow(x-CX,2) + Math.pow(y-CY,2);
+  let force = 1 / Math.pow(d2, 0.520);
+  return [x - ratio*force*(x-CX) + (Math.random()*2-1),
+          y - ratio*force*(y-CY) + (Math.random()*2-1)];
+}
+
+let ptArr = [], edgeArr = [], centerArr = [], allFrames = [];
+
+function build() {
+  allFrames = [];
+  let ptSet = new Set();
+  for (let i = 0; i < 2000; i++) {
+    let [x,y] = heartPt(Math.random()*2*Math.PI);
+    ptSet.add(x+','+y);
+  }
+  ptArr = [...ptSet].map(s => s.split(',').map(Number));
+
+  let edgeSet = new Set();
+  for (let [x,y] of ptArr)
+    for (let j = 0; j < 3; j++) {
+      let [nx,ny] = scatterInside(x,y,0.05);
+      edgeSet.add(Math.round(nx)+','+Math.round(ny));
+    }
+  edgeArr = [...edgeSet].map(s => s.split(',').map(Number));
+
+  let centerSet = new Set();
+  for (let i = 0; i < 4000; i++) {
+    let [x,y] = ptArr[Math.floor(Math.random()*ptArr.length)];
+    let [nx,ny] = scatterInside(x,y,0.17);
+    centerSet.add(Math.round(nx)+','+Math.round(ny));
+  }
+  centerArr = [...centerSet].map(s => s.split(',').map(Number));
+
+  for (let f = 0; f < FRAMES; f++) {
+    let ratio = 10 * curve(f/10*Math.PI);
+    let haloR = Math.round(4 + 6*(1+curve(f/10*Math.PI)));
+    let haloN = Math.round(3000 + 4000*Math.abs(Math.pow(curve(f/10*Math.PI),2)));
+    let framePts = [];
+    let haloSet = new Set();
+
+    for (let i = 0; i < haloN; i++) {
+      let [x,y] = heartPt(Math.random()*2*Math.PI, 11.6);
+      [x,y] = shrinkPt(x,y,haloR);
+      let k = Math.round(x)+','+Math.round(y);
+      if (!haloSet.has(k)) {
+        haloSet.add(k);
+        x += Math.round(Math.random()*28-14);
+        y += Math.round(Math.random()*28-14);
+        framePts.push([x, y, Math.random()<0.33?1:2]);
+      }
+    }
+    for (let [x,y] of ptArr) {
+      let [nx,ny] = calcPos(x,y,ratio);
+      framePts.push([nx, ny, Math.ceil(Math.random()*3)]);
+    }
+    for (let [x,y] of edgeArr) {
+      let [nx,ny] = calcPos(x,y,ratio);
+      framePts.push([nx, ny, Math.ceil(Math.random()*2)]);
+    }
+    for (let [x,y] of centerArr) {
+      let [nx,ny] = calcPos(x,y,ratio);
+      framePts.push([nx, ny, Math.ceil(Math.random()*2)]);
+    }
+    allFrames.push(framePts);
+  }
+}
+
+let frame = 0;
+let lastTs = 0;
+let paused = false;
+
+function draw(ts) {
+  if (paused) {
+    requestAnimationFrame(draw);
+    return;
+  }
+  if (!lastTs) lastTs = ts;
+  const dt = ts - lastTs;
+  // 目标 80ms 一帧（与原版接近），这里用累计避免不同设备节奏飘
+  if (dt < 80) {
+    requestAnimationFrame(draw);
+    return;
+  }
+  lastTs = ts;
+
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = COLOR;
+  for (let [x,y,sz] of allFrames[frame % FRAMES])
+    ctx.fillRect(x, y, sz, sz);
+  frame++;
+  requestAnimationFrame(draw);
+}
+
+window.addEventListener('resize', () => {
+  // 移动端地址栏收起/展开会频繁触发 resize，稍微延迟一下
+  clearTimeout(window.__heartResizeTimer);
+  window.__heartResizeTimer = setTimeout(setCanvasSize, 120);
+});
+
+canvas.addEventListener('click', () => { paused = !paused; });
+
+setCanvasSize();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
